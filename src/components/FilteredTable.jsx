@@ -35,7 +35,7 @@ function removeDuplicates(data) {
 }
 
 const endPoint =
-  "https://script.google.com/macros/s/AKfycbxDTKoWW2joDpaK075TH2yUY6FFvVIWByjsj_Yqfvfwai-n-B6IUfaWnaO5T_ImefId/exec";
+  "https://script.google.com/macros/s/AKfycbyUuio7IsKT4GPA5gyBEu5TS6QHNTstUc3x9AQgyR6_2i6r5w3ExqA2JSxtUUqFxan5/exec";
 
 export default function FilteredTable() {
   const [{ data: dataTypes, loading: typeLoading, error: TypeError }] =
