@@ -1,381 +1,64 @@
-import { useState, useEffect } from "react";
-import useAxios from "axios-hooks";
-import dayjs from "dayjs";
-import isBetween from "dayjs/plugin/isBetween";
-import Badge from "./Badge";
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import ComboBox from "./ComboBox";
-import Spinner from "./Spinner";
-import "react-datepicker/dist/react-datepicker.css";
-import { useNavigate } from "react-router-dom";
-import utcPlugin from "dayjs/plugin/utc";
-import ReactDatePicker from "react-datepicker";
+import { queryString, useDashboardRequest } from "../dashboardApi";
 
-dayjs.extend(isBetween);
-dayjs.extend(utcPlugin);
-
-const endPoint =
-  "https://script.google.com/macros/s/AKfycbyUuio7IsKT4GPA5gyBEu5TS6QHNTstUc3x9AQgyR6_2i6r5w3ExqA2JSxtUUqFxan5/exec";
-
-const validMonths = [
-  "JANUARY",
-  "FEBRUARY",
-  "MARCH",
-  "APRIL",
-  "MAY",
-  "JUNE",
-  "JULY",
-  "AUGUST",
-  "SEPTEMBER",
-  "OCTOBER",
-  "NOVEMBER",
-  "DECEMBER",
-];
+const months = Array.from({ length: 12 }, (_, i) => ({
+  value: String(i + 1).padStart(2, "0"), name: new Date(2000, i, 1).toLocaleString("en-US", { month: "long" })
+}));
+const currentYear = new Date().getFullYear();
+const years = Array.from({ length: 20 }, (_, i) => currentYear - i);
+const initial = { driver: "", year: String(currentYear), first: "01", last: "12" };
 
 export default function StatsTable() {
-  const [{ data, loading, error }] = useAxios(endPoint + "?route=getStats");
-  const years = Array.from({ length: 20 }, (_, i) => ({
-    id: i,
-    name: `${new Date().getFullYear() - i}`,
-  }));
-
-  const [filteredData, setFilteredData] = useState(null);
-
-  const [selectedDriver, setSelectedDriver] = useState("");
-  const [selectedStartMonth, setSelectedStartMonth] = useState("");
-  const [selectedEndMonth, setSelectedEndMonth] = useState("");
-  const [selectedYear, setSelectedYear] = useState("");
-  const [errorMessage, setErrorMessage] = useState("");
-
-  const navigate = useNavigate();
-
-  const redirectToDashboard = () => {
-    const monthNameMap = {
-      JANUARY: 0,
-      FEBRUARY: 1,
-      MARCH: 2,
-      APRIL: 3,
-      MAY: 4,
-      JUNE: 5,
-      JULY: 6,
-      AUGUST: 7,
-      SEPTEMBER: 8,
-      OCTOBER: 9,
-      NOVEMBER: 10,
-      DECEMBER: 11,
-    };
-
-    if (!selectedYear || !selectedYear.name) {
-      setErrorMessage("Please select a year");
-      return;
-    }
-
-    if(!selectedDriver.name){
-      setErrorMessage("Please select a Driver");
-      return;
-    }
-
-    const selectedYearValue = parseInt(selectedYear.name, 10);
-
-    const startMonth = selectedStartMonth.name
-    ? dayjs(`${selectedYearValue}-${monthNameMap[selectedStartMonth.name] + 1}`).startOf("month")
-    : dayjs(`${selectedYearValue}-01`).startOf("month");
-
-  const endMonth = selectedEndMonth.name
-    ? dayjs(`${selectedYearValue}-${monthNameMap[selectedEndMonth.name] + 1}`).endOf("month")
-    : dayjs(`${selectedYearValue}-12`).endOf("month");
-
-  const startOfMonth = startMonth.utc().format("YYYY-MM-DDTHH:mm:ss[Z]");
-  const endOfMonth = endMonth.utc().format("YYYY-MM-DDTHH:mm:ss[Z]");
-
-    navigate(
-      `/?driver=${selectedDriver.name}&startMonth=${startOfMonth}&endMonth=${endOfMonth}&fromStatsTable=${true}`
-    );
+  const [draft, setDraft] = useState(initial);
+  const [selection, setSelection] = useState(null);
+  const [message, setMessage] = useState("");
+  const roster = useDashboardRequest("dashboardDrivers");
+  const choices = useMemo(() => (roster.data?.drivers || []).map(name => ({ id: name, name })), [roster.data]);
+  const result = useDashboardRequest(selection ? "dashboardStats" : "", selection || {});
+  const change = (key, value) => {
+    setDraft(prev => ({ ...prev, [key]: value }));
+    setMessage("");
+    setSelection(null);
   };
+  const params = { driver: draft.driver, start: draft.year + "-" + draft.first, end: draft.year + "-" + draft.last };
+  const valid = draft.driver && draft.first <= draft.last;
+  const endDay = new Date(Number(draft.year), Number(draft.last), 0).getDate();
+  const drilldown = "/?" + queryString({ driver: draft.driver, start: params.start + "-01",
+    end: params.end + "-" + endDay, period: "stats", termed: 1 });
 
-  const handleFilterChange = (selectedValue, selector) => {
-    switch (selector) {
-      case "Driver Name":
-        setSelectedDriver(selectedValue);
-        setFilters((prev) => ({
-          ...prev,
-          [selector]: selectedValue,
-        }));
-        break;
-      case "Year":
-        setSelectedYear(selectedValue);
-        setFilters((prev) => ({
-          ...prev,
-          [selector]: selectedValue,
-        }));
-        break;
-      case "Start Month":
-        setSelectedStartMonth(selectedValue);
-        setFilters((prev) => ({
-          ...prev,
-          [selector]: selectedValue,
-        }));
-        break;
-      case "End Month":
-        setSelectedEndMonth(selectedValue);
-        setFilters((prev) => ({
-          ...prev,
-          [selector]: selectedValue,
-        }));
-        break;
-      default:
-        break;
-    }
-  };
-
-  const applyFilters = () => {
-    setErrorMessage("");
-    setFilteredData(null);
-
-    if (!selectedDriver || !selectedDriver.name) {
-      setErrorMessage("You need to select a driver");
-      return;
-    }
-  
-    if (data && data.stats) {
-      const driverStats = data.stats[selectedDriver.name];
-      if (!driverStats) {
-        setErrorMessage("No data available for selected driver");
-        return;
-      }
-  
-      const yearStats = driverStats[selectedYear.name];
-      if (!yearStats) {
-        setErrorMessage("No data available for selected year");
-        return;
-      }
-  
-      const filtered = {
-        [selectedDriver.name]: {
-          [selectedYear.name]: {}
-        }
-      };
-  
-
-      const startMonthName  = filters["Start Month"].name;
-      const endMonthName  = filters["End Month"].name;
-  
-      const filteredYearData = filterByMonthRange(
-        yearStats,
-        { name: startMonthName }, 
-        { name: endMonthName },
-      );
-  
-      setFilteredData({
-        [selectedDriver.name]: filteredYearData
-      });
-    } else {
-      setErrorMessage("Data not loaded");
-    }
-  };
-  
-
-  const filterByMonthRange = (yearData, startMonth, endMonth) => {
-    const result = {};
-  
-    const startMonthIndex = validMonths.indexOf(startMonth.name);
-    const endMonthIndex = validMonths.indexOf(endMonth.name);
-  
-    if (startMonthIndex === -1 || endMonthIndex === -1) {
-      return {};
-    }
-  
-    Object.keys(yearData).forEach((month) => {
-      const monthIndex = validMonths.indexOf(month);
-  
-      if (monthIndex >= startMonthIndex && monthIndex <= endMonthIndex) {
-        result[month] = yearData[month];
-      }
-    });
-  
-    return result;
-  };
-
-  const handleClear = () => {
-    setFilters({
-      "Driver Name": "",
-      "Year": "",
-      "Start Month": { id: 0, name: "JANUARY" },
-      "End Month": { id: 11, name: "DECEMBER" },
-    });
-    setSelectedDriver("");
-    setSelectedStartMonth("");
-    setSelectedEndMonth("");
-    setSelectedYear("");
-    setFilteredData(null);
-  };
-
-  const [filters, setFilters] = useState({
-    "Driver Name": "",
-    "Year": "",
-    "Start Month": { id: 0, name: "JANUARY" },
-    "End Month": { id: 11, name: "DECEMBER" },
-  });
-
-  if (loading) {
-    return <Spinner />;
-  }
-
-  const hasFilteredData = filteredData && Object.keys(filteredData).length > 0;
-  const filteredRows = [];
-  if (hasFilteredData) {
-    Object.entries(filteredData).forEach(([driverName, monthsData]) => {
-      Object.entries(monthsData).forEach(([month, reasons]) => {
-        Object.entries(reasons).forEach(([reason, count]) => {
-          if (
-            count > 0 &&
-            !reason.startsWith("Total") &&
-            !reason.startsWith("total") &&
-            !reason.startsWith("RUNING")
-          ) {
-            filteredRows.push(
-              <tr key={`${driverName}-${month}-${reason}`}>
-                <td className="px-6 py-4 whitespace-nowrap">{month}</td>
-                <td className="px-6 py-4 whitespace-nowrap">{reason}</td>
-                <td className="px-6 py-4 whitespace-nowrap">{count}</td>
-              </tr>
-            );
-          }
-        });
-      });
-    });
-  }
-
-  console.log(data);
-
-  return (
-    <div className="px-4 sm:px-6 lg:px-8">
-      <div className="flex flex-col items-start justify-start md:items-start lg:items-center lg:justify-around">
-        <div className="sm:flex justify-between w-full">
-          <button
-            onClick={redirectToDashboard}
-            className="flex items-center h-9 w-50 rounded-md bg-[#125e4d] px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 mt-4 mr-4 mb-4 sm:mb-4"
-          >
-            <i
-              className="fa fa-arrow-left text-2xl align-middle"
-              style={{ marginRight: "0.25rem" }}
-            ></i>
-            <span>Go to</span>
-            <span className="ml-1">Dashboard</span>
-          </button>
-
-          <ComboBox
-            title="Driver"
-            items={
-              data && data.driversStats
-                ? data.driversStats.map((driverArray, i) => ({
-                    id: i,
-                    name: driverArray[0],
-                  }))
-                : []
-            }
-            selectedPerson={selectedDriver}
-            setSelectedPerson={(e) => handleFilterChange(e, "Driver Name")}
-          />
-
-          <div className="block">
-            <label
-              className="block text-sm font-medium leading-6 text-gray-900 mb-2"
-              htmlFor="year"
-            >
-              Year:
-            </label>
-            <ComboBox
-              items={years}
-              selectedPerson={selectedYear} 
-              setSelectedPerson={setSelectedYear}
-            />
-          </div>
-
-          <div className="block">
-            <label
-              className="block text-sm font-medium leading-6 text-gray-900 mb-2"
-              htmlFor="start"
-            >
-              Start Month:
-            </label>
-            <ComboBox
-              items={validMonths.map((month, i) => ({ id: i, name: month }))}
-              selectedPerson={selectedStartMonth}
-              setSelectedPerson={(e) => handleFilterChange(e, "Start Month")}
-            />
-          </div>
-
-          <div className="block">
-            <label
-              className="block text-sm font-medium leading-6 text-gray-900 mb-2"
-              htmlFor="end"
-            >
-              End Month:
-            </label>
-            <ComboBox
-              items={validMonths.map((month, i) => ({ id: i, name: month }))}
-              selectedPerson={selectedEndMonth}
-              setSelectedPerson={(e) => handleFilterChange(e, "End Month")}
-            />
-          </div>
-        </div>
-        <div className="mt-4 sm:ml-16 sm:mt-0 sm:flex">
-          {/* <label className="block text-sm font-medium leading-6 text-gray-900 mb-2" htmlFor="start">End date:</label> */}
-          <button
-            type="button"
-            onClick={applyFilters}
-            className="block h-9 w-32 rounded-md bg-[#125e4d] px-3 py-2 text-center text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 mt-4 mr-4"
-          >
-            Filter
-          </button>
-          <button
-            type="button"
-            onClick={handleClear}
-            className="block h-9 w-32 rounded-md bg-gray-600 px-3 py-2 text-center text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 mt-4"
-          >
-            Clear
-          </button>
-        </div>
+  return <section aria-label="Driver statistics">
+    <form onSubmit={e => { e.preventDefault();
+      if (valid) setSelection(params);
+      else setMessage(draft.driver ? "Check the month range." : "Select a driver.");
+    }}>
+      <div className="filter-grid stats-filters">
+        <ComboBox title="Driver" items={choices} selectedPerson={draft.driver ? { name: draft.driver } : null}
+          setSelectedPerson={value => change("driver", value?.name || "")} />
+        <label className="field-label">Year<select aria-label="Year" className="field-input" value={draft.year}
+          onChange={e => change("year", e.target.value)}>{years.map(y => <option key={y}>{y}</option>)}</select></label>
+        {["first", "last"].map(key => <label className="field-label" key={key}>
+          {key === "first" ? "Start month" : "End month"}
+          <select aria-label={key === "first" ? "Start month" : "End month"} className="field-input" value={draft[key]} onChange={e => change(key, e.target.value)}>
+            {months.map(m => <option key={m.value} value={m.value}>{m.name}</option>)}
+          </select>
+        </label>)}
       </div>
-
-      {hasFilteredData ? (
-        <table className="min-w-full divide-y divide-gray-200 mt-4">
-          <thead className="bg-gray-50">
-            <tr>
-            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                Year
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                Month
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                Reason
-              </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                Count
-              </th>
-            </tr>
-          </thead>
-          <tbody className="bg-white divide-y divide-gray-200">
-            {filteredRows.length > 0 ? (
-              filteredRows
-            ) : (
-              <tr>
-                <td colSpan="3" className="text-center text-gray-500">
-                  No data to display
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      ) : (
-        <p className="mt-4 text-center text-gray-500">No data to display</p>
-      )}
-      {errorMessage && (
-        <div className="bg-yellow-100 border-l-4 border-yellow-500 text-yellow-700 p-4 mt-4 rounded">
-          <p>{errorMessage}</p>
-        </div>
-      )}
-    </div>
-  );
+      {roster.error && <p role="alert">Couldn’t load drivers. <button type="button" className="text-link" onClick={roster.retry}>Retry drivers</button></p>}
+      <div className="my-4 flex flex-wrap items-center gap-3">
+        <button className="primary-button" type="submit">Filter</button>
+        <button className="secondary-button" type="button" onClick={() => { setDraft(initial); setSelection(null); setMessage(""); }}>Clear</button>
+        {valid && <Link className="text-link" to={drilldown}>Go to Dashboard</Link>}
+      </div>
+    </form>
+    {message && <p role="alert">{message}</p>}
+    {selection && (result.error ? <p role="alert">Couldn’t load stats. <button className="text-link" onClick={result.retry}>Retry stats</button></p>
+      : !result.data ? <p role="status">Loading stats…</p>
+      : result.data.rows.length ? <div className="table-scroll"><table className="stats-table">
+        <thead><tr>{["Year", "Month", "Reason", "Count"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+        <tbody>{result.data.rows.map(r => <tr key={r.month + r.reason}><td>{r.month.slice(0, 4)}</td>
+          <td>{months[Number(r.month.slice(5)) - 1].name}</td><td>{r.reason}</td><td>{r.count}</td></tr>)}</tbody>
+      </table></div> : <p>No incidents match this selection.</p>)}
+  </section>;
 }

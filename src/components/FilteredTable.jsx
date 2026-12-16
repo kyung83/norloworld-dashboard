@@ -1,517 +1,121 @@
-import { useState, useEffect } from "react";
-import useAxios from "axios-hooks";
-import { v4 as uuidv4 } from "uuid";
-import dayjs from "dayjs";
-import isBetween from "dayjs/plugin/isBetween";
-
-import Badge from "./Badge";
-import ComboBoxGroup from "./ComboBoxGroup";
-import ComboBox from "./ComboBox";
-
-import Spinner from "./Spinner";
-import DatePicker from "react-datepicker";
-import "react-datepicker/dist/react-datepicker.css";
+import { memo, useMemo, useState } from "react";
+import PropTypes from "prop-types";
 import { useLocation } from "react-router-dom";
+import Badge from "./Badge";
+import ComboBox from "./ComboBox";
+import ComboBoxGroup from "./ComboBoxGroup";
+import { useDashboardRequest } from "../dashboardApi";
 
-dayjs.extend(isBetween);
+const columns = [
+  ["driver", "Driver Name"], ["terminal", "Terminal"], ["date", "Date Time"],
+  ["incident", "Incident"], ["author", "Documented by"], ["type", "Type"],
+  ["amount", "Amount $ Ticket or Damage"], ["category", "CSA BASIC Category & Group Description"],
+  ["points", "CSA Points"], ["attachments", "Attachment"], ["action", "Action"], ["status", "Status"]
+];
+const labels = { driver: "By Drivers", terminal: "By Terminal", type: "By Incident Type", status: "By Status" };
+const freshFilters = () => ({ driver: [], terminal: [], type: [], status: [], start: "", end: "", period: "" });
 
-const isWithinRange = (fixedDate, startDate, endDate) => {
-  const start = dayjs(startDate).startOf("day");
-  const end = dayjs(endDate).add(1, "day").startOf("day");
-  const dateToCheck = dayjs(fixedDate).startOf("day");
-  return dateToCheck.isBetween(start, end, null, "[)");
-};
-
-function removeDuplicates(data) {
-  return data.reduce((accumulator, current) => {
-    const isDuplicate = accumulator.findIndex(
-      (item) => item.name === current.name
-    );
-    if (isDuplicate === -1) {
-      accumulator.push(current);
-    }
-    return accumulator;
-  }, []);
+function legacyDay(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
+}
+function readFilters(search) {
+  const q = new URLSearchParams(search);
+  const driver = q.get("driver");
+  return { ...freshFilters(), driver: driver && driver !== "undefined" ? [driver] : [],
+    start: q.get("start") || legacyDay(q.get("startMonth")), end: q.get("end") || legacyDay(q.get("endMonth")),
+    period: q.get("period") === "stats" ? "stats" : "" };
+}
+function options(names) {
+  return [...new Set(names.filter(Boolean))].map(name => ({ id: name, name }));
 }
 
-const endPoint =
-  "https://script.google.com/macros/s/AKfycbyUuio7IsKT4GPA5gyBEu5TS6QHNTstUc3x9AQgyR6_2i6r5w3ExqA2JSxtUUqFxan5/exec";
+const IncidentTable = memo(function IncidentTable({ records }) {
+  return <div className="table-scroll"><table className="incident-table">
+    <thead><tr>{columns.map(([key, label]) => <th scope="col" key={key}>{label}</th>)}</tr></thead>
+    <tbody>{records.map(record => <tr key={record.id}>
+      {columns.map(([key]) => <td key={key}>{key === "attachments"
+        ? record.attachments.filter(url => /^https?:\/\//i.test(url)).map((url, i) =>
+          <a className="block underline" key={url + i} href={url} target="_blank" rel="noreferrer">File {i + 1}</a>)
+        : record[key]}</td>)}
+    </tr>)}</tbody>
+  </table></div>;
+});
+IncidentTable.propTypes = { records: PropTypes.array.isRequired };
+
+function IncidentList({ search }) {
+  const [draft, setDraft] = useState(() => readFilters(search));
+  const [applied, setApplied] = useState(draft);
+  const [termed, setTermed] = useState(() => new URLSearchParams(search).get("termed") === "1");
+  const [page, setPage] = useState(1);
+  const lookups = useDashboardRequest("getIncidentTypes");
+  const history = useDashboardRequest(termed ? "dashboardDrivers" : "");
+  const result = useDashboardRequest("dashboardPage", { ...applied, termed: termed ? 1 : 0, page });
+  const choices = useMemo(() => {
+    const drivers = lookups.data?.drivers || [];
+    return { driver: options([...drivers.map(d => d[0]), ...(history.data?.drivers || [])]), terminal: options(drivers.map(d => d[1])),
+      status: options(drivers.map(d => d[2])), type: (lookups.data?.types || []).map(group =>
+        ({ columnName: group.columnName, items: options(group.items) })) };
+  }, [lookups.data, history.data]);
+  const data = result.data;
+  const invalidDates = draft.start && draft.end && draft.start > draft.end;
+  const first = data?.total ? (data.page - 1) * data.pageSize + 1 : 0;
+  const last = first + (data?.records.length || 0) - 1;
+
+  function add(key, item) {
+    if (item && !draft[key].includes(item.name)) setDraft({ ...draft, [key]: [...draft[key], item.name] });
+  }
+  function clear() {
+    const empty = freshFilters();
+    setDraft(empty);
+    setApplied(empty);
+    setPage(1);
+  }
+  return <section aria-label="Coaching incidents">
+    <form onSubmit={event => { event.preventDefault(); if (!invalidDates) { setApplied(draft); setPage(1); } }}>
+      <div className="filter-grid">
+        {Object.entries(labels).map(([key, label]) => {
+          const Picker = key === "type" ? ComboBoxGroup : ComboBox;
+          return <Picker key={key} title={label} items={choices[key]} selectedPerson={null} setSelectedPerson={item => add(key, item)} />;
+        })}
+        {["start", "end"].map(key => <label key={key} className="field-label">
+          {key === "start" ? "Start date" : "End date"}
+          <input type="date" className="field-input" value={draft[key]}
+            onChange={e => setDraft({ ...draft, [key]: e.target.value, period: "" })} />
+        </label>)}
+      </div>
+      {lookups.error && <p role="alert">Couldn’t load filter choices. <button className="text-link" type="button" onClick={lookups.retry}>Retry filters</button></p>}
+      {history.error && <p role="alert">Could not load historical driver names. <button className="text-link" type="button" onClick={history.retry}>Retry driver names</button></p>}
+      <div className="flex flex-wrap gap-2">
+        {Object.keys(labels).flatMap(key => draft[key].map(text => <Badge key={key + text} text={text}
+          onClick={() => setDraft({ ...draft, [key]: draft[key].filter(name => name !== text) })} />))}
+      </div>
+      {invalidDates && <p role="alert">End date must be on or after start date.</p>}
+      <div className="my-4 flex flex-wrap items-center gap-3">
+        <button className="primary-button" type="submit" disabled={Boolean(invalidDates)}>Filter</button>
+        <button className="secondary-button" type="button" onClick={clear}>Clear</button>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" role="switch" checked={termed}
+          onChange={e => { setTermed(e.target.checked); setPage(1); }} />Show termed drivers</label>
+      </div>
+    </form>
+    {result.error ? <p role="alert">Couldn’t load incidents. <button className="text-link" onClick={result.retry}>Retry incidents</button></p>
+      : !data ? <p role="status">Loading incidents…</p>
+      : <><div className="table-toolbar"><p aria-live="polite">{data.total
+          ? first.toLocaleString() + "–" + last.toLocaleString() + " of " + data.total.toLocaleString()
+          : "0 incidents"}</p>
+        <nav aria-label="Incident pages" className="flex gap-2">
+          <button className="secondary-button" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>Previous</button>
+          <button className="secondary-button" disabled={last >= data.total || !data.total} onClick={() => setPage(data.page + 1)}>Next</button>
+        </nav></div>
+        {data.records.length ? <IncidentTable records={data.records} /> : <p>No incidents match these filters.</p>}
+      </>}
+  </section>;
+}
+IncidentList.propTypes = { search: PropTypes.string.isRequired };
 
 export default function FilteredTable() {
-  const [{ data: dataTypes, loading: typeLoading, error: TypeError }] =
-    useAxios(endPoint + "?route=getIncidentTypes");
-  const [{ data, loading, error }] = useAxios(endPoint + "?route=getIncidents");
-  const [filteredData, setFilteredData] = useState([]);
-  const [LocationChanged, setLocationChanged] = useState(false);
-  const [showTermed, setShowTermed] = useState(false);
-
-  const [newfilters, setnewFilters] = useState({
-    "Driver Name": [],
-    Terminal: [],
-    Type: [],
-    startDate: "",
-    endDate: "",
-    status: []
-  });
-
-  const handleFilterChange = (e, selector) => {
-    if (selector === "startDate" || selector === "endDate")
-      return setnewFilters((prev) => ({ ...prev, [selector]: e }));
-    const { name } = e;
-    console.log(name, selector)
-    setnewFilters((prev) => {
-      const existingValues = prev[selector];
-      if (!existingValues.includes(name.trim())) {
-        return { ...prev, [selector]: [...existingValues, name.trim()] };
-      }
-      return prev;
-    });
-  };
-
-  const applyFilters = (e) => {
-    e && e.preventDefault();
-    if (data) {
-      const sortedFilteredData = data.filter(
-        (item) =>
-          (newfilters["Driver Name"].length
-            ? newfilters["Driver Name"]
-              .map((name) => name.toLowerCase())
-              .includes(item["Driver Name"].toLowerCase())
-            : true) &&
-          (newfilters["Terminal"].length
-            ? newfilters["Terminal"]
-              .map((name) => name.toLowerCase())
-              .includes(item["Terminal"].toLowerCase())
-            : true) &&
-          (newfilters["Type"].length
-            ? newfilters["Type"].includes(item["Type"])
-            : true) &&
-          (newfilters.startDate && newfilters.endDate
-            ? isWithinRange(
-              item["Date Time"],
-              newfilters.startDate,
-              newfilters.endDate
-            )
-            : true) &&
-          (newfilters.status.length
-            ? newfilters["status"]
-              .map((status) => status.toLowerCase())
-              .includes(item.status.toLowerCase())
-            : true)
-      );
-      setFilteredData(sortedFilteredData);
-    }
-  };
-
-  const location = useLocation();
-
-  useEffect(() => {
-    const queryParams = new URLSearchParams(location.search);
-    const driver = queryParams.get("driver");
-    const startMonth = queryParams.get("startMonth");
-    const endMonth = queryParams.get("endMonth");
-    const fromStatsTable = queryParams.get("fromStatsTable");
-
-    if (fromStatsTable) {
-      if (driver !== "undefined") {
-        setnewFilters((prevFilters) => ({
-          ...prevFilters,
-          "Driver Name": [driver],
-        }));
-      }
-      if (startMonth && endMonth) {
-        setnewFilters((prevFilters) => ({
-          ...prevFilters,
-          startDate: new Date(startMonth),
-          endDate: new Date(endMonth),
-        }));
-        setLocationChanged(true);
-      }
-    }
-  }, [location]);
-
-  useEffect(() => {
-    if (LocationChanged) {
-      applyFilters();
-    }
-  }, [LocationChanged]);
-
-  const handleClear = () => {
-    setnewFilters((prevState) => ({
-      ...prevState,
-      "Driver Name": [],
-      Terminal: [],
-      Type: [],
-      startDate: "",
-      endDate: "",
-      status: []
-    }));
-    setFilteredData(data);
-  };
-
-  const removeItem = (i, prop) => {
-    const arr = [
-      ...newfilters[prop].slice(0, i),
-      ...newfilters[prop].slice(i + 1),
-    ];
-    setnewFilters((prev) => ({ ...prev, [prop]: arr }));
-  };
-
-  useEffect(() => {
-    if (data && dataTypes && dataTypes.drivers && dataTypes.drivers.length > 0) {
-      // Apply the show termed drivers filter on initial load
-      if (!showTermed) {
-        const normalizeName = (value) =>
-          (value || "").replace(/\s+/g, " ").trim().toLowerCase();
-        const activeDriverNames = new Set(
-          dataTypes.drivers.map((driver) => normalizeName(driver[0]))
-        );
-        const isTermedRecord = (record) =>
-          !activeDriverNames.has(normalizeName(record["Driver Name"]));
-        const filtered = data.filter((record) => !isTermedRecord(record));
-        setFilteredData(filtered);
-      } else {
-        setFilteredData(data);
-      }
-    } else if (data) {
-      setFilteredData(data);
-    }
-  }, [data, dataTypes, showTermed]);
-
-  if (loading || typeLoading || !dataTypes || !dataTypes.drivers || !dataTypes.types) return <Spinner />;
-
-  let drivers = dataTypes.drivers.map((driver, i) => ({
-    id: i,
-    name: driver[0],
-  }));
-
-  let driversStatus = dataTypes.drivers.map((driver, i) => ({
-    id: i,
-    name: driver[2]
-  }));
-
-  let homeTerminal = dataTypes.drivers.map((driver, i) => ({
-    id: i,
-    name: driver[1],
-  }));
-
-  let allHomeTerminal = removeDuplicates(homeTerminal);
-
-  // The dropdown driver list already excludes termed drivers, so any coaching
-  // record whose driver is NOT in this active set belongs to a termed/inactive driver.
-  const normalizeName = (value) =>
-    (value || "").replace(/\s+/g, " ").trim().toLowerCase();
-  const activeDriverNames = new Set(
-    dataTypes.drivers.map((driver) => normalizeName(driver[0]))
-  );
-  const isTermedRecord = (record) =>
-    !activeDriverNames.has(normalizeName(record["Driver Name"]));
-
-  // When the toggle is OFF, drop termed records; when ON, show everything.
-  const visibleData = showTermed
-    ? filteredData
-    : filteredData.filter((record) => !isTermedRecord(record));
-
-
-  return (
-    <div className="px-4 sm:px-6 lg:px-8">
-      <div className="flex flex-col items-start justify-start md:items-start lg:items-center lg:justify-around">
-        {drivers && dataTypes && (
-          <div className="sm:flex justify-between w-full">
-            <ComboBox
-              title="By Drivers"
-              items={drivers}
-              selectedPerson=""
-              setSelectedPerson={(e) => handleFilterChange(e, "Driver Name")}
-            />
-
-            <ComboBox
-              title="By Terminal"
-              items={allHomeTerminal}
-              selectedPerson=""
-              setSelectedPerson={(e) => handleFilterChange(e, "Terminal")}
-            />
-
-            <ComboBoxGroup
-              title="By Incident Type"
-              items={dataTypes.types.map((typeone) => ({
-                ...typeone,
-                items: typeone.items.map((item) => ({ id: item, name: item })),
-              }))}
-              selectedPerson=""
-              setSelectedPerson={(e) => handleFilterChange(e, "Type")}
-            />
-
-            <ComboBox
-              title="By Status"
-              items={driversStatus}
-              selectedPerson=""
-              setSelectedPerson={(e) => handleFilterChange(e, "status")}
-            />
-
-            <div className="block">
-              <label
-                className="block text-sm font-medium leading-6 text-gray-900 mb-2"
-                htmlFor="start"
-              >
-                Start date:
-              </label>
-              <DatePicker
-                selected={newfilters.startDate}
-                onChange={(date) => handleFilterChange(date, "startDate")}
-                isClearable={true}
-                dateFormat="yyyy-MM-dd"
-                className="h-9 m-0 rounded-md shadow-sm ring-1 ring-inset ring-gray-300 border-none"
-                placeholderText="Select a start date"
-              />
-            </div>
-
-            <div className="block">
-              <label
-                className="block text-sm font-medium leading-6 text-gray-900 mb-2"
-                htmlFor="end"
-              >
-                End date:
-              </label>
-              <DatePicker
-                selected={newfilters.endDate}
-                onChange={(date) => handleFilterChange(date, "endDate")}
-                isClearable={true}
-                dateFormat="yyyy-MM-dd"
-                className="h-9 m-0 rounded-md shadow-sm ring-1 ring-inset ring-gray-300 border-none"
-                placeholderText="Select an end date"
-              />
-            </div>
-          </div>
-        )}
-        <div className="mt-4 sm:ml-16 sm:mt-0 sm:flex">
-          <button
-            type="button"
-            onClick={applyFilters}
-            className="block h-9 w-32 rounded-md bg-[#125e4d] px-3 py-2 text-center text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 mt-4 mr-4"
-          >
-            Filter
-          </button>
-          <button
-            type="button"
-            onClick={handleClear}
-            className="block h-9 w-32 rounded-md bg-gray-600 px-3 py-2 text-center text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 mt-4"
-          >
-            Clear
-          </button>
-        </div>
-        <div className="mt-4 flex items-center sm:ml-6">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={showTermed}
-            onClick={() => setShowTermed((value) => !value)}
-            className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ${
-              showTermed ? "bg-[#125e4d]" : "bg-gray-300"
-            }`}
-          >
-            <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                showTermed ? "translate-x-5" : "translate-x-0"
-              }`}
-            />
-          </button>
-          <span className="ml-3 text-sm font-medium text-gray-900">
-            Show termed drivers
-          </span>
-        </div>
-      </div>
-
-      <div className="my-4 flex justify-between px-2 gap-2">
-        <div className="flex flex-wrap gap-2 place-content-center ">
-          {newfilters["Driver Name"]
-            .filter((name) => name)
-            .map((text, i) => (
-              <Badge
-                key={text}
-                text={text}
-                onClick={() => removeItem(i, "Driver Name")}
-              />
-            ))}
-          {newfilters["Terminal"]
-            .filter((name) => name)
-            .map((text, i) => (
-              <Badge
-                key={text}
-                text={text}
-                onClick={() => removeItem(i, "Terminal")}
-              />
-            ))}
-          {newfilters["Type"]
-            .filter((name) => name)
-            .map((text, i) => (
-              <Badge
-                key={text}
-                text={text}
-                onClick={() => removeItem(i, "Type")}
-              />
-            ))}
-          {newfilters["status"]
-            .filter((name) => name)
-            .map((text, i) => (
-              <Badge
-                key={text}
-                text={text}
-                onClick={() => removeItem(i, "status")}
-              />
-            ))}
-        </div>
-        <p className="w-fit">Total: {visibleData.length}</p>
-      </div>
-      <div className="mt-8 flow-root">
-        <div className="-mx-4 -my-2 overflow-x-auto sm:-mx-6 lg:-mx-8">
-          <div className="inline-block min-w-full py-2 align-middle sm:px-6 lg:px-8">
-            <div className="overflow-hidden shadow ring-1 ring-black ring-opacity-5 sm:rounded-lg">
-              <table className="min-w-full divide-y divide-gray-300">
-                <thead className="bg-gray-50">
-                  <tr>
-                    <th
-                      scope="col"
-                      className="whitespace-nowrap py-3.5 pl-4 pr-3 text-left text-sm font-semibold text-gray-900 sm:pl-6 max-w-[200px] truncate"
-                    >
-                      Driver Name
-                    </th>
-                    <th
-                      scope="col"
-                      className="whitespace-nowrap py-3.5 pl-4 pr-3 text-left text-sm font-semibold text-gray-900 sm:pl-6 max-w-[300px] truncate"
-                    >
-                      Terminal
-                    </th>
-                    <th
-                      scope="col"
-                      className="whitespace-nowrap px-3 py-3.5 text-left text-sm font-semibold text-gray-900 max-w-[150px] truncate"
-                      title="Date Time"
-                    >
-                      Date Time
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 max-w-[200px] truncate"
-                      title="Incident"
-                    >
-                      Incident
-                    </th>
-                    <th
-                      scope="col"
-                      className="whitespace-nowrap px-3 py-3.5 text-left text-sm font-semibold text-gray-900 max-w-[150px] truncate"
-                    >
-                      Documented by
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 max-w-[150px] truncate"
-                    >
-                      Type
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 max-w-[150px] truncate"
-                    >
-                      AMOUNT $ TICKET OR DAMAGE
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 max-w-[200px] truncate"
-                    >
-                      CSA BASIC Category & Group Description
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 max-w-[100px] truncate"
-                    >
-                      CSA Points
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 max-w-[150px] truncate"
-                    >
-                      Attachment
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 max-w-[150px] truncate"
-                    >
-                      Action
-                    </th>
-                    <th
-                      scope="col"
-                      className="px-3 py-3.5 text-left text-sm font-semibold text-gray-900 max-w-[100px] truncate"
-                    >
-                      Status
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200 bg-white">
-                  {visibleData.map((person) => (
-                    <tr key={uuidv4()}>
-                      <td className="whitespace-nowrap py-4 pl-4 pr-3 text-sm font-medium text-gray-900 sm:pl-6 max-w-[200px] ">
-                        {person["Driver Name"]}
-                      </td>
-                      <td className="whitespace-nowrap py-4 pl-4 pr-3 text-sm font-medium text-gray-900 sm:pl-6 max-w-[100px] ">
-                        {person["Terminal"]}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-4 text-sm text-gray-500 max-w-[150px] " title={person["Date Time"]}>
-                        {person["Date Time"]}
-                      </td>
-                      <td className="px-3 py-4 text-sm text-gray-500 max-w-[200px]" title={person["Incident"]}>
-                        {person["Incident"]}
-                      </td>
-                      <td className="px-3 py-4 text-sm text-gray-500 max-w-[150px] ">
-                        {person["Documented By"]}
-                      </td>
-                      <td className="px-3 py-4 text-sm text-gray-500 max-w-[150px] ">
-                        {person["Type"]}
-                      </td>
-                      <td className="px-3 py-4 text-sm text-gray-500 max-w-[150px] ">
-                        {person["AMOUNT $ TICKET OR DAMAGE"]}
-                      </td>
-                      <td className="px-3 py-4 text-sm text-gray-500 max-w-[200px] ">
-                        {person["CSA BASIC Category & Group Description"]}
-                      </td>
-                      <td className="px-3 py-4 text-sm text-gray-500 max-w-[100px] ">
-                        {person["CSA Points"]}
-                      </td>
-                      <td className="px-3 py-4 text-sm text-gray-500 max-w-[150px] ">
-                        {person["ATTACHMENT"] &&
-                          person["ATTACHMENT"]
-                            .split("\n")
-                            .map((attachment, index, array) => (
-                              <>
-                                <a
-                                  key={index}
-                                  href={attachment.trim()}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  File {index + 1}
-                                </a>
-                                {index < array.length - 1 && (
-                                  <>
-                                    <br />
-                                  </>
-                                )}
-                              </>
-                            ))}
-                      </td>
-                      <td className="px-3 py-4 text-sm text-gray-500 max-w-[150px] ">
-                        {person["ACTION"]}
-                      </td>
-                      <td className="px-3 py-4 text-sm text-gray-500 max-w-[100px] ">
-                        {person["status"]}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+  const { search } = useLocation();
+  return <IncidentList key={search} search={search} />;
 }

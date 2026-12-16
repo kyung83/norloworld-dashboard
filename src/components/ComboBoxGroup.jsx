@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import PropTypes from 'prop-types'
 import { CheckIcon, ChevronUpDownIcon } from '@heroicons/react/20/solid'
 import { Combobox } from '@headlessui/react'
@@ -64,9 +64,8 @@ export default function ComboBoxGroup({ items = peopleMock, title, selectedPerso
         {filteredPeople.length > 0 && (
           <Combobox.Options className="absolute z-10 mt-1 max-h-60 w-full overflow-auto rounded-md bg-white py-1 text-base shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none sm:text-sm">
             {filteredPeople.map(option => (
-              <>
+              <Fragment key={option.columnName}>
                 <Combobox.Label
-                    key={option.columnName}
                     className="block w-full relative cursor-default select-none py-2 pl-3 pr-9 bg-gray-200 text-gray-800"
                   >
                   <span className={classNames('truncate', 'font-semibold')}>{option.columnName}</span>
@@ -100,7 +99,7 @@ export default function ComboBoxGroup({ items = peopleMock, title, selectedPerso
                     )}
                   </Combobox.Option>
                 ))}
-              </>
+              </Fragment>
             )
             )}
           </Combobox.Options>

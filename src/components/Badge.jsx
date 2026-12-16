@@ -1,3 +1,5 @@
+import PropTypes from "prop-types";
+
 export default function Badge({ text, onClick }) {
   return(
     <span className="inline-flex items-center gap-x-0.5 rounded-md bg-gray-200 px-4 py-2 text-xs font-medium text-gray-600 ring-1 ring-inset ring-gray-500/10">
@@ -12,3 +14,5 @@ export default function Badge({ text, onClick }) {
     </span>
   )
 }
+
+Badge.propTypes = { text: PropTypes.string.isRequired, onClick: PropTypes.func.isRequired };
