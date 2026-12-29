@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 const endpoint = import.meta.env.VITE_COACHING_API_URL ||
-  "https://script.google.com/macros/s/AKfycbyUuio7IsKT4GPA5gyBEu5TS6QHNTstUc3x9AQgyR6_2i6r5w3ExqA2JSxtUUqFxan5/exec";
+  "https://script.google.com/macros/s/AKfycbzlC9K5U3QIfSKnY4ntF99Cdrr_BElicgh2NY_r3hv8SK293UeDHKm62eiR2ElosLly/exec";
 
 export function queryString(values) {
   const query = new URLSearchParams();
