@@ -35,7 +35,7 @@ function classNames(...classes) {
   return classes.filter(Boolean).join(' ')
 }
 
-export default function ComboBoxGroup({ items = peopleMock, title, selectedPerson, setSelectedPerson }) {
+export default function ComboBoxGroup({ items = peopleMock, title, placeholder, selectedPerson, setSelectedPerson }) {
   const [query, setQuery] = useState('')
 
   const filteredPeople = filterPeopleMock(items, query);
@@ -45,9 +45,10 @@ export default function ComboBoxGroup({ items = peopleMock, title, selectedPerso
       <Combobox.Label className="block text-sm font-medium leading-6 text-gray-900">{title}</Combobox.Label>
       <div className="relative mt-2">
         <Combobox.Input
+          placeholder={placeholder}
           className="w-full rounded-md border-0 bg-white py-1.5 pl-3 pr-10 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6"
           onChange={(event) => setQuery(event.target.value)}
-          displayValue={(person) => person?.name}
+          displayValue={(person) => person?.name || ""}
           onBlur={(e) => {
             if (
               !e.relatedTarget ||
@@ -65,11 +66,11 @@ export default function ComboBoxGroup({ items = peopleMock, title, selectedPerso
           <Combobox.Options className="absolute z-10 mt-1 max-h-60 w-full overflow-auto rounded-md bg-white py-1 text-base shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none sm:text-sm">
             {filteredPeople.map(option => (
               <Fragment key={option.columnName}>
-                <Combobox.Label
+                <div
                     className="block w-full relative cursor-default select-none py-2 pl-3 pr-9 bg-gray-200 text-gray-800"
                   >
                   <span className={classNames('truncate', 'font-semibold')}>{option.columnName}</span>
-                </Combobox.Label>
+                </div>
                 {option.items.map((person) => (
                   <Combobox.Option
                     key={person.id}
@@ -112,6 +113,7 @@ export default function ComboBoxGroup({ items = peopleMock, title, selectedPerso
 ComboBoxGroup.propTypes = {
   items: PropTypes.array,
   title: PropTypes.string,
+  placeholder: PropTypes.string,
   selectedPerson: PropTypes.object,
   setSelectedPerson: PropTypes.func
 }

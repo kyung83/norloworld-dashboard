@@ -1,19 +1,19 @@
-import { memo, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { useLocation } from "react-router-dom";
-import Badge from "./Badge";
+import { useLocation, useNavigate } from "react-router-dom";
 import ComboBox from "./ComboBox";
 import ComboBoxGroup from "./ComboBoxGroup";
-import { useDashboardRequest } from "../dashboardApi";
+import FilterToolbar from "./FilterToolbar";
+import MonthlyOverview, { MonthlyHistory } from "./MonthlyOverview";
+import DriverBreakdown from "./DriverBreakdown";
+import ReportingMonth from "./ReportingMonth";
+import { currentMonth, incidentMonthDates, monthLabel, reportRange, validMonth } from "../reportMonths";
+import { queryString, useDashboardRequest } from "../dashboardApi";
 
-const columns = [
-  ["driver", "Driver Name"], ["terminal", "Terminal"], ["date", "Date Time"],
-  ["incident", "Incident"], ["author", "Documented by"], ["type", "Type"],
-  ["amount", "Amount $ Ticket or Damage"], ["category", "CSA BASIC Category & Group Description"],
-  ["points", "CSA Points"], ["attachments", "Attachment"], ["action", "Action"], ["status", "Status"]
-];
-const labels = { driver: "By Drivers", terminal: "By Terminal", type: "By Incident Type", status: "By Status" };
+const labels = { terminal: "Terminal", type: "Coaching type", status: "Status" };
+const placeholders = { terminal: "All terminals", type: "All types", status: "All statuses" };
 const freshFilters = () => ({ driver: [], terminal: [], type: [], status: [], start: "", end: "", period: "" });
+const normalized = value => value.trim().replace(/\s+/g, " ").toLowerCase();
 
 function legacyDay(value) {
   if (!value) return "";
@@ -21,101 +21,182 @@ function legacyDay(value) {
   if (Number.isNaN(d.getTime())) return "";
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
 }
-function readFilters(search) {
-  const q = new URLSearchParams(search);
-  const driver = q.get("driver");
-  return { ...freshFilters(), driver: driver && driver !== "undefined" ? [driver] : [],
-    start: q.get("start") || legacyDay(q.get("startMonth")), end: q.get("end") || legacyDay(q.get("endMonth")),
-    period: q.get("period") === "stats" ? "stats" : "" };
+function readFilters(q) {
+  const filters = freshFilters();
+  for (const key of ["driver", ...Object.keys(labels)]) {
+    filters[key] = [...new Set(q.getAll(key).filter(value => value && value !== "undefined"))];
+  }
+  filters.start = q.get("start") || legacyDay(q.get("startMonth"));
+  filters.end = q.get("end") || legacyDay(q.get("endMonth"));
+  filters.period = q.get("period") === "stats" ? "stats" : "";
+  return filters;
 }
 function options(names) {
-  return [...new Set(names.filter(Boolean))].map(name => ({ id: name, name }));
+  return [...new Set(names.filter(Boolean))].sort((a, b) => a.localeCompare(b)).map(name => ({ id: name, name }));
 }
-
-const IncidentTable = memo(function IncidentTable({ records }) {
-  return <div className="table-scroll"><table className="incident-table">
-    <thead><tr>{columns.map(([key, label]) => <th scope="col" key={key}>{label}</th>)}</tr></thead>
-    <tbody>{records.map(record => <tr key={record.id}>
-      {columns.map(([key]) => <td key={key}>{key === "attachments"
-        ? record.attachments.filter(url => /^https?:\/\//i.test(url)).map((url, i) =>
-          <a className="block underline" key={url + i} href={url} target="_blank" rel="noreferrer">File {i + 1}</a>)
-        : record[key]}</td>)}
-    </tr>)}</tbody>
-  </table></div>;
-});
-IncidentTable.propTypes = { records: PropTypes.array.isRequired };
-
-function IncidentList({ search }) {
-  const [draft, setDraft] = useState(() => readFilters(search));
-  const [applied, setApplied] = useState(draft);
-  const [termed, setTermed] = useState(() => new URLSearchParams(search).get("termed") === "1");
-  const [page, setPage] = useState(1);
-  const lookups = useDashboardRequest("getIncidentTypes");
-  const history = useDashboardRequest(termed ? "dashboardDrivers" : "");
-  const result = useDashboardRequest("dashboardPage", { ...applied, termed: termed ? 1 : 0, page });
+function dateRangeLabel({ start, end }) {
+  if (start && end) return start + " – " + end;
+  if (start) return "From " + start;
+  if (end) return "Through " + end;
+  return "";
+}
+function IncidentList({ search, scope, lookups }) {
+  const navigate = useNavigate();
+  const { state, key } = useLocation();
+  const listHeading = useRef(null);
+  const driverHeading = useRef(null);
+  const query = new URLSearchParams(search);
+  const applied = readFilters(query);
+  const [edit, setEdit] = useState(null);
+  if (edit && edit.scope !== scope) setEdit(null);
+  const draft = edit?.scope === scope ? edit.values : applied;
+  const setDraft = values => setEdit({ scope, values });
+  const single = applied.driver.length === 1;
+  const customRange = Boolean(applied.start || applied.end || applied.period);
+  const month = query.get("month") || (customRange ? "" : currentMonth());
+  const rangeMonth = applied.start && applied.end && applied.start.slice(0, 7) === applied.end.slice(0, 7)
+    ? applied.start.slice(0, 7) : "";
+  const selectedMonth = month || rangeMonth;
+  // Earlier API deployments filter by explicit dates and ignore the month parameter.
+  const monthDates = single && validMonth(month) && !applied.start && !applied.end
+    ? incidentMonthDates(month, applied.period === "stats") : {};
+  const criteria = { ...applied, ...monthDates, month };
+  const result = useDashboardRequest(single ? "dashboardPage" : "", { ...criteria, pageSize: 10 });
+  const data = result.data;
+  const registerSearch = single ? state?.registerSearch ?? ("?" + queryString({ month: query.get("breakdownEnd") || selectedMonth || currentMonth() })) : search;
+  const overviewQuery = new URLSearchParams(registerSearch);
+  const overviewFilters = readFilters(overviewQuery);
+  const overviewMonth = overviewQuery.get("month") || (overviewFilters.start || overviewFilters.end || overviewFilters.period ? "" : currentMonth());
+  const overviewCriteria = { ...overviewFilters, month: overviewMonth };
+  const overview = useDashboardRequest("dashboardSummary", overviewCriteria);
   const choices = useMemo(() => {
     const drivers = lookups.data?.drivers || [];
-    return { driver: options([...drivers.map(d => d[0]), ...(history.data?.drivers || [])]), terminal: options(drivers.map(d => d[1])),
+    return { driver: options(drivers.map(d => d[0])), terminal: options([...drivers.map(d => d[1]), ...(overview.data?.terminals || [])]),
       status: options(drivers.map(d => d[2])), type: (lookups.data?.types || []).map(group =>
         ({ columnName: group.columnName, items: options(group.items) })) };
-  }, [lookups.data, history.data]);
-  const data = result.data;
+  }, [lookups.data, overview.data?.terminals]);
+  const driver = single && choices.driver.find(item => normalized(item.name) === normalized(applied.driver[0]));
+  const report = { reportFirst: query.get("reportFirst"), reportLast: query.get("reportLast"), reportYear: query.get("reportYear") };
+  const range = reportRange(report.reportYear, report.reportFirst, report.reportLast);
+  const end = range?.end || [query.get("breakdownEnd"), selectedMonth, applied.end.slice(0, 7)].find(validMonth) || currentMonth();
+  const windowParams = range ? report : { breakdownEnd: end };
+  const ordinaryFilters = applied.period === "stats" ? state?.ordinaryFilters || { ...applied, type: [] } : applied;
+  const driverPeriodLabel = dateRangeLabel(applied) || (validMonth(selectedMonth) ? monthLabel(selectedMonth) : "");
+  const overviewPeriodLabel = dateRangeLabel(overviewFilters) || (validMonth(overviewMonth) ? monthLabel(overviewMonth) : "");
   const invalidDates = draft.start && draft.end && draft.start > draft.end;
-  const first = data?.total ? (data.page - 1) * data.pageSize + 1 : 0;
-  const last = first + (data?.records.length || 0) - 1;
+  function show(filters, nextMonth = month, breakdown = windowParams) {
+    navigate({ pathname: "/", search: queryString({ ...filters, month: nextMonth, ...breakdown }) },
+      { state: single ? { registerSearch, ordinaryFilters: filters.period === "stats" ? ordinaryFilters : undefined } : null });
+  }
+  function changeReportingMonth(nextMonth) {
+    const clean = filters => ({ ...filters, start: "", end: "", period: "", month: nextMonth });
+    const overviewSearch = queryString({ ...clean(overviewFilters), opened: overviewQuery.get("opened") });
+    navigate({ pathname: "/", search: single ? queryString(clean(ordinaryFilters)) : overviewSearch },
+      { state: single ? { registerSearch: "?" + overviewSearch } : null });
+  }
+  function cellLink(period, type) {
+    return "/?" + queryString({ driver: driver.name, month: period, period: "stats", type, ...windowParams });
+  }
+  function updateOverview(next) {
+    if (single) navigate({ pathname: "/", search }, { replace: true, state: { registerSearch: "?" + next.toString() } });
+    else navigate({ pathname: "/", search: next.toString() }, { replace: true });
+  }
+  function openTerminal(terminal) {
+    const next = new URLSearchParams(registerSearch);
+    if (terminal === null) next.delete("opened");
+    else next.set("opened", terminal);
+    updateOverview(next);
+  }
+  function selectDriver(name, nextMonth) {
+    if (!name) return;
+    navigate({ pathname: "/", search: queryString({ driver: name, month: nextMonth || currentMonth() }) },
+      { state: { registerSearch, focusSelection: true } });
+  }
+  useEffect(() => { window.scrollTo(0, 0); }, []);
+  useEffect(() => {
+    if (state?.focusDriver) document.querySelector(".driver-search input")?.focus();
+    if (state?.focusSelection && driverHeading.current) {
+      driverHeading.current.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+    if (state?.focusIncidents && listHeading.current) {
+      const heading = listHeading.current;
+      heading.focus({ preventScroll: true });
+      const toolbar = document.querySelector(".incident-toolbar");
+      window.scrollBy(0, heading.getBoundingClientRect().top - toolbar.offsetHeight - document.querySelector(".app-header").offsetHeight - 8);
+    }
+  }, [key, state]);
+  function chip(key, name, label) {
+    return <button key={key + name} type="button" className="filter-chip" aria-label={"Remove " + label}
+      onClick={() => show({ ...applied, [key]: Array.isArray(applied[key]) ? applied[key].filter(v => v !== name) : "" })}>
+      {label} <span aria-hidden="true">×</span></button>;
+  }
+  const chips = Object.keys(labels).flatMap(key => applied[key].map(name => chip(key, name, name)));
+  if (!single) for (const name of applied.driver) {
+    if (choices.driver.some(item => normalized(item.name) === normalized(name))) chips.push(chip("driver", name, name));
+  }
+  if (applied.start) chips.push(chip("start", applied.start, "From " + applied.start));
+  if (applied.end) chips.push(chip("end", applied.end, "Through " + applied.end));
 
-  function add(key, item) {
-    if (item && !draft[key].includes(item.name)) setDraft({ ...draft, [key]: [...draft[key], item.name] });
-  }
-  function clear() {
-    const empty = freshFilters();
-    setDraft(empty);
-    setApplied(empty);
-    setPage(1);
-  }
-  return <section aria-label="Coaching incidents">
-    <form onSubmit={event => { event.preventDefault(); if (!invalidDates) { setApplied(draft); setPage(1); } }}>
-      <div className="filter-grid">
-        {Object.entries(labels).map(([key, label]) => {
-          const Picker = key === "type" ? ComboBoxGroup : ComboBox;
-          return <Picker key={key} title={label} items={choices[key]} selectedPerson={null} setSelectedPerson={item => add(key, item)} />;
-        })}
-        {["start", "end"].map(key => <label key={key} className="field-label">
-          {key === "start" ? "Start date" : "End date"}
-          <input type="date" className="field-input" value={draft[key]}
-            onChange={e => setDraft({ ...draft, [key]: e.target.value, period: "" })} />
-        </label>)}
+  return <section aria-labelledby="overview-title">
+    <FilterToolbar scope={scope} leading={<ComboBox title="Find a driver" placeholder="Enter a driver’s name" items={choices.driver}
+      selectedPerson={driver || null} setSelectedPerson={item => selectDriver(item?.name, end)} />}
+      periodControl={<ReportingMonth value={end} onChange={changeReportingMonth} />} summary={<>
+      {chips.length > 0 && <div className="filter-chips" aria-label="Applied filters">{chips}</div>}
+      {lookups.error && <p role="alert">Couldn’t load driver and filter choices. <button className="text-link" onClick={lookups.retry}>Retry</button></p>}
+    </>} onClear={() => { const empty = { ...freshFilters(), driver: single ? applied.driver : [] }; setDraft(empty); show(empty, single ? end : selectedMonth || currentMonth()); }}
+      disabled={Boolean(invalidDates)} onSubmit={() => {
+        if (invalidDates) return false;
+        show(draft, draft.start || draft.end ? "" : month || end);
+        return true;
+      }} extra={invalidDates && <p role="alert">End date must be on or after start date.</p>}>
+      {Object.entries(labels).map(([key, label]) => {
+        const Picker = key === "type" ? ComboBoxGroup : ComboBox;
+        return <div key={key}><Picker title={label} placeholder={placeholders[key]} items={choices[key]} selectedPerson={null}
+          setSelectedPerson={item => { if (item && !draft[key].includes(item.name)) setDraft({ ...draft, [key]: [...draft[key], item.name] }); }} />
+          {draft[key].length > 0 && <div className="filter-chips">{draft[key].map(name =>
+            <button className="filter-chip" type="button" key={name} aria-label={"Deselect " + name}
+              onClick={() => setDraft({ ...draft, [key]: draft[key].filter(v => v !== name) })}>{name} ×</button>)}</div>}
+        </div>;
+      })}
+      <fieldset className="custom-date-range"><legend>Custom date range</legend><div>{["start", "end"].map(key => <label key={key} className="field-label">{key === "start" ? "Start date" : "End date"}
+        <input type="date" className="field-input" value={draft[key]} onChange={e => setDraft({ ...draft, [key]: e.target.value, period: "" })} />
+      </label>)}</div></fieldset>
+    </FilterToolbar>
+    <div className="board">
+      {single && <section aria-labelledby="driver-title" className="selected-driver">
+      <div className="board-heading">
+        <h1 id="driver-title" ref={driverHeading} tabIndex={-1}>{driver?.name || "Driver history"}</h1>
+        <button className="secondary-button" type="button" onClick={() => navigate({ pathname: "/", search: registerSearch },
+          { state: { focusDriver: true } })}>Clear driver</button>
       </div>
-      {lookups.error && <p role="alert">Couldn’t load filter choices. <button className="text-link" type="button" onClick={lookups.retry}>Retry filters</button></p>}
-      {history.error && <p role="alert">Could not load historical driver names. <button className="text-link" type="button" onClick={history.retry}>Retry driver names</button></p>}
-      <div className="flex flex-wrap gap-2">
-        {Object.keys(labels).flatMap(key => draft[key].map(text => <Badge key={key + text} text={text}
-          onClick={() => setDraft({ ...draft, [key]: draft[key].filter(name => name !== text) })} />))}
-      </div>
-      {invalidDates && <p role="alert">End date must be on or after start date.</p>}
-      <div className="my-4 flex flex-wrap items-center gap-3">
-        <button className="primary-button" type="submit" disabled={Boolean(invalidDates)}>Filter</button>
-        <button className="secondary-button" type="button" onClick={clear}>Clear</button>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" role="switch" checked={termed}
-          onChange={e => { setTermed(e.target.checked); setPage(1); }} />Show termed drivers</label>
-      </div>
-    </form>
-    {result.error ? <p role="alert">Couldn’t load incidents. <button className="text-link" onClick={result.retry}>Retry incidents</button></p>
-      : !data ? <p role="status">Loading incidents…</p>
-      : <><div className="table-toolbar"><p aria-live="polite">{data.total
-          ? first.toLocaleString() + "–" + last.toLocaleString() + " of " + data.total.toLocaleString()
-          : "0 incidents"}</p>
-        <nav aria-label="Incident pages" className="flex gap-2">
-          <button className="secondary-button" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>Previous</button>
-          <button className="secondary-button" disabled={last >= data.total || !data.total} onClick={() => setPage(data.page + 1)}>Next</button>
-        </nav></div>
-        {data.records.length ? <IncidentTable records={data.records} /> : <p>No incidents match these filters.</p>}
-      </>}
+      {driver && <DriverBreakdown key={[driver.name, range?.start, end].join("/")} driver={driver.name}
+        startMonth={range?.start} end={end}
+        cellLink={cellLink} linkState={{ registerSearch, ordinaryFilters, focusIncidents: true }} />}
+      <div className="driver-list-heading"><h2 ref={listHeading} tabIndex={-1}>Incidents
+        {driverPeriodLabel && " · " + driverPeriodLabel}{applied.type.length === 1 && " · " + applied.type[0]}</h2>
+        {data && <span aria-live="polite">{data.total.toLocaleString()} {data.total === 1 ? "incident" : "incidents"}</span>}</div>
+      {result.error ? <p className="notice" role="alert">Couldn’t load incidents. <button className="text-link" onClick={result.retry}>Retry incidents</button></p>
+        : !data ? <p className="notice" role="status">Loading incidents…</p>
+        : <MonthlyHistory key={scope} first={data} filters={criteria} driverView />}
+      </section>}
+      <div className="board-heading"><div><h1 id="overview-title">Terminal overview</h1>
+        <p>{[overviewPeriodLabel, overview.data && overview.data.total.toLocaleString() + (overview.data.total === 1 ? " incident" : " incidents")].filter(Boolean).join(" · ")}</p>
+      </div></div>
+      {overview.error ? <p className="notice" role="alert">Couldn’t load the terminal overview. <button className="text-link" onClick={overview.retry}>Retry overview</button></p>
+        : !overview.data ? <p className="notice" role="status">Loading terminal overview…</p>
+        : <MonthlyOverview data={overview.data} filters={overviewCriteria} opened={overviewQuery.get("opened")} onOpen={openTerminal}
+            onSelectDriver={name => selectDriver(name, overviewMonth || overviewFilters.end.slice(0, 7))}
+            onViewMonth={changeReportingMonth} />}
+    </div>
   </section>;
 }
-IncidentList.propTypes = { search: PropTypes.string.isRequired };
+IncidentList.propTypes = { search: PropTypes.string.isRequired, scope: PropTypes.string.isRequired, lookups: PropTypes.object.isRequired };
 
 export default function FilteredTable() {
   const { search } = useLocation();
-  return <IncidentList key={search} search={search} />;
+  const lookups = useDashboardRequest("getIncidentTypes");
+  const scope = new URLSearchParams(search);
+  scope.delete("opened");
+  return <IncidentList scope={scope.toString()} search={search} lookups={lookups} />;
 }
