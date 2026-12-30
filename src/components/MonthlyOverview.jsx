@@ -32,8 +32,8 @@ MonthlyHistory.propTypes = { first: PropTypes.object.isRequired, filters: PropTy
 
 function TerminalRecords({ filters, onSelectDriver }) {
   const result = useDashboardRequest("dashboardPage", { ...filters, pageSize: 10 });
-  if (result.error) return <p role="alert" className="notice">Couldn’t load incidents. <button className="text-link" onClick={result.retry}>Retry</button></p>;
-  if (!result.data) return <p role="status" className="notice">Loading incidents…</p>;
+  if (result.error) return <p role="alert" className="notice">Couldn’t load records. <button className="text-link" onClick={result.retry}>Retry</button></p>;
+  if (!result.data) return <p role="status" className="notice">Loading records…</p>;
   return <MonthlyHistory first={result.data} filters={filters} onSelectDriver={onSelectDriver} />;
 }
 TerminalRecords.propTypes = { filters: PropTypes.object.isRequired, onSelectDriver: PropTypes.func.isRequired };
@@ -49,7 +49,7 @@ function TerminalRow({ group, filters, expanded, toggle, color, onSelectDriver }
   </>;
   return <li>
     {group.count ? <button className="terminal-line" aria-expanded={expanded} aria-controls={expanded ? id : undefined}
-      aria-label={name + ", " + group.count + " incidents, latest " + (group.latest.slice(0, 10) || "unknown")} onClick={toggle}>{row}</button>
+      aria-label={name + ", " + group.count + " records, latest " + (group.latest.slice(0, 10) || "unknown")} onClick={toggle}>{row}</button>
       : <div className="terminal-line terminal-empty">{row}</div>}
     {expanded && group.count > 0 && <div id={id} className="terminal-records">
       <TerminalRecords onSelectDriver={onSelectDriver} filters={{ ...filters, terminal: group.terminal ? [group.terminal] : [], unassigned: group.terminal ? "" : 1 }} />
@@ -70,7 +70,7 @@ export default function MonthlyOverview({ data, filters, opened, onOpen, onViewM
     colors.set(terminal, color);
   });
   return <div className={trend ? "monthly-workspace" : undefined}><div className="terminal-overview">
-    <div className="terminal-line overview-columns"><span>Terminal</span><span>Incidents</span><span>Latest incident</span></div>
+    <div className="terminal-line overview-columns"><span>Terminal</span><span>Records</span><span>Latest record</span></div>
     <ul aria-label="Terminal summaries">{groups.map(group => <TerminalRow key={group.terminal} group={group} filters={filters} onSelectDriver={onSelectDriver}
       color={trend ? colors.get(group.terminal) : undefined}
       expanded={opened === group.terminal} toggle={() => onOpen(opened === group.terminal ? null : group.terminal)} />)}</ul>
