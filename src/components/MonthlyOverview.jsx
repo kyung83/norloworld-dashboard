@@ -64,8 +64,11 @@ export default function MonthlyOverview({ data, filters, opened, onOpen, onViewM
   const { groups, trend } = data;
   // The API returns the same full terminal list for every month and filter.
   const colors = new Map([["", "#6b7280"]]);
-  data.terminals.forEach((terminal, i) => colors.set(terminal,
-    palette[i] || "hsl(" + Math.round(i * 137.508 % 360) + " 46% 43%)"));
+  data.terminals.forEach((terminal, i) => {
+    const color = terminal.trim().toLowerCase() === "clare" ? "#2455c3"
+      : palette[i] || "hsl(" + Math.round(i * 137.508 % 360) + " 46% 43%)";
+    colors.set(terminal, color);
+  });
   return <div className={trend ? "monthly-workspace" : undefined}><div className="terminal-overview">
     <div className="terminal-line overview-columns"><span>Terminal</span><span>Incidents</span><span>Latest incident</span></div>
     <ul aria-label="Terminal summaries">{groups.map(group => <TerminalRow key={group.terminal} group={group} filters={filters} onSelectDriver={onSelectDriver}
