@@ -29,7 +29,7 @@ function readFilters(q) {
   filters.start = q.get("start") || legacyDay(q.get("startMonth"));
   filters.end = q.get("end") || legacyDay(q.get("endMonth"));
   filters.period = q.get("period") === "stats" ? "stats" : "";
-  if (filters.period && q.get("kind") === "positive") filters.kind = "positive";
+  if (filters.period && ["positive", "incident"].includes(q.get("kind"))) filters.kind = q.get("kind");
   return filters;
 }
 function options(names) {
@@ -66,7 +66,7 @@ function IncidentList({ search, scope, lookups }) {
   const criteria = { ...applied, ...(!allHistory && { ...monthDates, month }), sort };
   const result = useDashboardRequest(single ? "dashboardPage" : "", { ...criteria, pageSize: 10 });
   const data = result.data;
-  const positive = (data?.kind || applied.kind) === "positive";
+  const listTitle = { positive: "Positive coaching", incident: "Incidents" }[applied.kind] || "All records";
   const registerSearch = single ? state?.registerSearch ?? ("?" + queryString({ month: query.get("breakdownEnd") || selectedMonth || currentMonth() })) : search;
   const overviewQuery = new URLSearchParams(registerSearch);
   const overviewFilters = readFilters(overviewQuery);
@@ -76,8 +76,7 @@ function IncidentList({ search, scope, lookups }) {
   const choices = useMemo(() => {
     const drivers = lookups.data?.drivers || [];
     return { driver: options(drivers.map(d => d[0])), terminal: options([...drivers.map(d => d[1]), ...(overview.data?.terminals || [])]),
-      status: options(drivers.map(d => d[2])), type: (lookups.data?.types || []).filter(group =>
-        normalized(group.columnName) !== "gold star").map(group =>
+      status: options(drivers.map(d => d[2])), type: (lookups.data?.types || []).map(group =>
         ({ columnName: group.columnName, items: options(group.items) })) };
   }, [lookups.data, overview.data?.terminals]);
   const driver = single && choices.driver.find(item => normalized(item.name) === normalized(applied.driver[0]));
@@ -189,17 +188,17 @@ function IncidentList({ search, scope, lookups }) {
       {driver && <DriverBreakdown key={[driver.name, range?.start, end].join("/")} driver={driver.name}
         startMonth={range?.start} end={end}
         cellLink={cellLink} linkState={{ registerSearch, ordinaryFilters, focusIncidents: true }} />}
-      <div className="driver-list-heading"><h2 ref={listHeading} tabIndex={-1}>{positive ? "Positive coaching" : "Incidents"}
+      <div className="driver-list-heading"><h2 ref={listHeading} tabIndex={-1}>{listTitle}
         {driverPeriodLabel && " · " + driverPeriodLabel}{applied.type.length === 1 && " · " + applied.type[0]}</h2>
-        {data && <span aria-live="polite">{data.total.toLocaleString()} {positive ? "record" : "incident"}{data.total === 1 ? "" : "s"}</span>}
+        {data && <span aria-live="polite">{data.total.toLocaleString()} record{data.total === 1 ? "" : "s"}</span>}
         {(!allHistory || applied.type.length > 0 || applied.terminal.length > 0 || applied.status.length > 0) &&
-          <button type="button" className="secondary-button" onClick={showAll}>Show all incidents</button>}</div>
+          <button type="button" className="secondary-button" onClick={showAll}>Show all records</button>}</div>
       {result.error ? <p className="notice" role="alert">Couldn’t load records. <button className="text-link" onClick={result.retry}>Retry</button></p>
         : !data ? <p className="notice" role="status">Loading records…</p>
         : <MonthlyHistory key={scope} first={data} filters={criteria} driverView onSort={changeSort} />}
       </section>}
       <div className="board-heading"><div><h1 id="overview-title">Terminal overview</h1>
-        <p>{[overviewPeriodLabel, overview.data && overview.data.total.toLocaleString() + (overview.data.total === 1 ? " incident" : " incidents")].filter(Boolean).join(" · ")}</p>
+        <p>{[overviewPeriodLabel, overview.data && overview.data.total.toLocaleString() + (overview.data.total === 1 ? " record" : " records")].filter(Boolean).join(" · ")}</p>
       </div></div>
       {overview.error ? <p className="notice" role="alert">Couldn’t load the terminal overview. <button className="text-link" onClick={overview.retry}>Retry overview</button></p>
         : !overview.data ? <p className="notice" role="status">Loading terminal overview…</p>
