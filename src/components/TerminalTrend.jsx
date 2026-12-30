@@ -34,7 +34,7 @@ export default function TerminalTrend({ months, groups, colors, currentMonth, on
   }
   return <section className="trend-panel" aria-labelledby={titleId}>
     <header className="trend-header">
-      <div><h2 id={titleId}>Incidents by terminal</h2>
+      <div><h2 id={titleId}>Records by terminal</h2>
         <p>{formats.short.format(dates[0])} – {formats.short.format(dates[selected])}</p></div>
       <div className="trend-total"><strong>{sum(totals).toLocaleString()}</strong><span>12-month total</span></div>
     </header>
@@ -47,7 +47,7 @@ export default function TerminalTrend({ months, groups, colors, currentMonth, on
           return <button type="button" key={month} ref={node => { buttons.current[i] = node; }}
             className={"trend-column" + (i === selected ? " selected-month" : "")}
             aria-current={i === selected ? "true" : undefined} aria-pressed={i === inspected}
-            aria-label={name + ", " + totals[i] + " incidents" + (month === currentMonth ? ", month to date" : "")}
+            aria-label={name + ", " + totals[i] + " records" + (month === currentMonth ? ", month to date" : "")}
             aria-controls={breakdownId} tabIndex={i === inspected ? 0 : -1}
             onPointerEnter={event => { if (event.pointerType === "mouse") setInspected(i); }}
             onFocus={() => setInspected(i)} onClick={() => setInspected(i)} onKeyDown={event => moveFocus(event, i)}>
@@ -61,7 +61,7 @@ export default function TerminalTrend({ months, groups, colors, currentMonth, on
     <div id={breakdownId} className="trend-breakdown">
       <div className="trend-breakdown-title"><h3>{inspectedLabel}</h3>
         {months[inspected].month === currentMonth && <span className="trend-mtd">Month to date</span>}
-        <strong>{totals[inspected].toLocaleString()} {totals[inspected] === 1 ? "incident" : "incidents"}</strong>
+        <strong>{totals[inspected].toLocaleString()} {totals[inspected] === 1 ? "record" : "records"}</strong>
       </div>
       <ul aria-live="polite" aria-atomic="true" aria-label={"Terminal counts for " + inspectedLabel}>{groups.map(({ terminal }, i) =>
         <li key={terminal}><i aria-hidden="true" className="terminal-swatch" style={{ backgroundColor: colors.get(terminal) }} />
