@@ -2,7 +2,7 @@ import { useId, useState, useSyncExternalStore } from "react";
 import PropTypes from "prop-types";
 import { ChevronRightIcon, PaperClipIcon } from "@heroicons/react/20/solid";
 
-const columns = ["Driver", "Date & time", "Coaching type", "Incident", "Submitted by", "Status"];
+const columns = ["Driver", "Date & time", "Coaching type", "Description", "Submitted by", "Status"];
 const monthlyDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const display = value => value === "" || value == null ? "—" : value;
@@ -27,7 +27,7 @@ function IncidentDetails({ record, mobile }) {
   const links = (record.attachments || []).filter(url => /^https?:\/\//i.test(url));
   const amount = record.amount;
   return <dl className="detail-grid">
-    <div className="detail-wide"><dt>Incident description</dt><dd>{display(record.incident)}</dd></div>
+    <div className="detail-wide"><dt>Description</dt><dd>{display(record.incident)}</dd></div>
     <div className="detail-wide"><dt>Action</dt><dd>{display(record.action)}</dd></div>
     {mobile && <><div><dt>Submitted by</dt><dd>{display(record.author)}</dd></div>
       <div><dt>Status</dt><dd>{display(record.status)}</dd></div></>}
@@ -47,7 +47,7 @@ function IncidentRow({ record, driverView, mobile, onSelectDriver }) {
   const identity = driverView ? record.terminal || "Unassigned terminal" : record.driver;
   const nameButton = !driverView && <button type="button" className="driver-name" onClick={() => onSelectDriver(record.driver)}>{identity}</button>;
   const disclosure = <button type="button" className={driverView ? "driver-button" : "incident-chevron"}
-    aria-label={(open ? "Collapse" : "Expand") + " incident for " + record.driver + ", " + record.date}
+    aria-label={(open ? "Collapse" : "Expand") + " coaching record for " + record.driver + ", " + record.date}
     aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
     <ChevronRightIcon aria-hidden="true" />{driverView && <span>{identity}</span>}
   </button>;
@@ -75,17 +75,30 @@ function IncidentRow({ record, driverView, mobile, onSelectDriver }) {
 IncidentRow.propTypes = { record: PropTypes.object.isRequired, driverView: PropTypes.bool, mobile: PropTypes.bool, onSelectDriver: PropTypes.func };
 
 
-export default function IncidentGrid({ records, driverView, onSelectDriver }) {
+export default function IncidentGrid({ records, driverView, onSelectDriver, sort, onSort }) {
   const mobile = useSyncExternalStore(subscribeScreen, isSmallScreen);
   const headers = driverView ? ["Terminal", ...columns.slice(1)] : columns;
   const rows = records.map(record => <IncidentRow key={record.id} record={record} driverView={driverView} mobile={mobile} onSelectDriver={onSelectDriver} />);
-  return <div className="grid-scroll" role="region" aria-label="Incident details" tabIndex={mobile ? undefined : 0}>
+  const sortColumns = { "Date & time": "date", "Coaching type": "type" };
+  function sortButton(label) {
+    const column = sortColumns[label];
+    const active = sort?.startsWith(column);
+    const arrow = active ? (sort.endsWith("asc") ? "↑" : "↓") : "↕";
+    return <button className="grid-sort" type="button" onClick={() => onSort(column)}
+      aria-label={"Sort by " + label + (active ? (sort.endsWith("asc") ? ", currently ascending" : ", currently descending") : "")}>
+      {label} <span aria-hidden="true">{arrow}</span></button>;
+  }
+  return <div className="grid-scroll" role="region" aria-label="Coaching record details" tabIndex={mobile ? undefined : 0}>
+    {mobile && onSort && <div className="mobile-sorts" role="group" aria-label="Sort records">
+      {sortButton("Date & time")}{sortButton("Coaching type")}</div>}
     {mobile ? <ul className="incident-list">{rows}</ul> :
-      <table className="incident-grid" aria-label="Incidents">
+      <table className="incident-grid" aria-label="Coaching records">
         <colgroup>{headers.map((label, i) => <col className={"col-" + i} key={label} />)}</colgroup>
-        <thead><tr>{headers.map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+        <thead><tr>{headers.map(label => <th scope="col" key={label}
+          aria-sort={onSort && sortColumns[label] && sort.startsWith(sortColumns[label]) ? (sort.endsWith("asc") ? "ascending" : "descending") : undefined}>
+          {onSort && sortColumns[label] ? sortButton(label) : label}</th>)}</tr></thead>
         <tbody>{rows}</tbody>
       </table>}
   </div>;
 }
-IncidentGrid.propTypes = { records: PropTypes.array.isRequired, driverView: PropTypes.bool, onSelectDriver: PropTypes.func };
+IncidentGrid.propTypes = { records: PropTypes.array.isRequired, driverView: PropTypes.bool, onSelectDriver: PropTypes.func, sort: PropTypes.string, onSort: PropTypes.func };

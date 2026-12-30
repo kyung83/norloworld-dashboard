@@ -156,6 +156,10 @@ table { border-collapse: separate; border-spacing: 0; }
 .driver-breakdown h2, .driver-list-heading h2 { font-size: 15px; font-weight: 650; }
 .driver-breakdown .matrix-wrap { border-radius: 0 0 4px 4px; }
 .driver-list-heading { background: var(--sage-cell); color: var(--deep); border: 1px solid var(--edge); }
+.grid-sort { color: inherit; font: inherit; text-transform: inherit; text-align: inherit; }
+.grid-sort:hover { text-decoration: underline; }
+.mobile-sorts { display: flex; gap: 16px; color: white; background: var(--grid-green); padding: 0 10px; }
+.mobile-sorts .grid-sort { min-height: 44px; font-weight: 650; }
 .driver-breakdown { margin-bottom: 10px; }
 .driver-breakdown .grid-scroll { margin-bottom: 0; }
 .matrix-wrap { border-radius: 6px; }
@@ -168,6 +172,7 @@ table { border-collapse: separate; border-spacing: 0; }
 .stats-grid a { display: block; margin: -6px -10px; padding: 8px 10px; color: #245b39; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
 .stats-grid a:hover { background: #e6f0e4; }
 .stats-grid .zero { color: #68756c; }
+.stats-grid tbody .coaching-subtotal > * { background: var(--cream-cell); font-weight: 700; border-top: 2px solid #b5c7b4; }
 @media (max-width: 1050px) {
   .filter-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
@@ -354,4 +359,13 @@ button.terminal-line[aria-expanded=true] > span { background: var(--terminal-gol
 @media (max-width: 380px) {
   .trend-column { grid-template-rows: var(--plot-height) 32px; }
   .trend-column:nth-child(odd) .trend-label { align-self: start; }
+}
+.site-switch { display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 32px; padding: 4px 10px; color: white; background: #28753d; border: 1px solid #569963; border-radius: 4px; font: 650 13px/18px "Segoe UI", system-ui, sans-serif; text-decoration: none; }
+.site-switch:hover { background: #316b36; }
+.site-switch:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+@media (max-width: 480px) {
+  .app-header { gap: 6px; }
+  .brand { min-width: 0; gap: 6px; font-size: 15px; line-height: 1.1; }
+  .brand img { width: 77px; height: 42px; }
+  .site-switch { min-height: 44px; padding-inline: 7px; }
 }

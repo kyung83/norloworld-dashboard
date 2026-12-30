@@ -10,28 +10,31 @@ const sum = values => values.reduce((total, n) => total + n, 0);
 function BreakdownGrid({ driver, months, rows, cellLink, linkState }) {
   const scroll = useRef(null);
   useLayoutEffect(() => { scroll.current.scrollLeft = scroll.current.scrollWidth; }, []);
-  const totals = months.map(() => 0);
-  const byType = new Map();
-  for (const { reason, month, count } of rows) {
+  const groups = ["incident", "positive"].map(kind => ({
+    kind, totals: months.map(() => 0), byType: new Map(),
+  }));
+  for (const { reason, month, count, kind } of rows) {
     const column = months.indexOf(month);
     if (column < 0) continue;
+    const { totals, byType } = groups[kind === "positive" ? 1 : 0];
     if (!byType.has(reason)) byType.set(reason, months.map(() => 0));
     byType.get(reason)[column] += count;
     totals[column] += count;
   }
-  const countCell = (month, type, count) => count
-    ? <Link to={cellLink(month, type)} state={linkState}
-        aria-label={(type || "All coaching types") + ", " + monthLabel(month) + ", " + count + (count === 1 ? " incident" : " incidents")}>{count}</Link>
+  const countCell = (month, type, count, kind) => count
+    ? <Link to={cellLink(month, type, kind)} state={linkState}
+        aria-label={(type || (kind === "positive" ? "Positive coaching" : "Incidents")) + ", " + monthLabel(month) + ", " + count + (count === 1 ? " record" : " records")}>{count}</Link>
     : <span className="zero">0</span>;
   return <div className="grid-scroll matrix-wrap" ref={scroll} role="region" tabIndex={0} aria-label="Monthly breakdown grid">
-    <table className="stats-grid" aria-label={"Monthly incident counts for " + driver}>
+    <table className="stats-grid" aria-label={"Monthly coaching counts for " + driver}>
       <thead><tr><th scope="col">Coaching type</th>{months.map(month =>
         <th key={month} scope="col"><abbr title={monthLabel(month)}>{monthLabel(month).slice(0, 3)}</abbr></th>)}<th scope="col">Total</th></tr></thead>
-      <tbody>{[...byType].sort(([a], [b]) => a.localeCompare(b)).map(([type, counts]) =>
+      {groups.map(({kind, totals, byType}) => <tbody key={kind}>
+        <tr className="coaching-subtotal"><th scope="row">{kind === "positive" ? "Positive coaching" : "Incidents"}</th>
+          {totals.map((count, i) => <td key={months[i]}>{countCell(months[i], "", count, kind)}</td>)}<td>{sum(totals)}</td></tr>
+        {[...byType].sort(([a], [b]) => a.localeCompare(b)).map(([type, counts]) =>
         <tr key={type}><th scope="row">{type}</th>{counts.map((count, i) =>
-          <td key={months[i]}>{countCell(months[i], type, count)}</td>)}<td>{sum(counts)}</td></tr>)}</tbody>
-      <tfoot><tr><th scope="row">Total</th>{totals.map((count, i) =>
-        <td key={months[i]}>{countCell(months[i], "", count)}</td>)}<td>{sum(totals)}</td></tr></tfoot>
+          <td key={months[i]}>{countCell(months[i], type, count, kind)}</td>)}<td>{sum(counts)}</td></tr>)}</tbody>)}
     </table>
   </div>;
 }
@@ -64,7 +67,7 @@ export default function DriverBreakdown({ driver, startMonth, end, cellLink, lin
       <ChevronRightIcon aria-hidden="true" /><span>Monthly coaching stats</span>
       <span className="breakdown-period">{monthLabel(start)} – {monthLabel(end)}</span>
     </button></h2>
-    <div id={panelId} hidden={!open}>{open && <><p className="breakdown-scope">All coaching types</p>{content}</>}</div>
+    <div id={panelId} hidden={!open}>{open && content}</div>
   </section>;
 }
 DriverBreakdown.propTypes = { driver: PropTypes.string.isRequired, startMonth: PropTypes.string, end: PropTypes.string.isRequired,

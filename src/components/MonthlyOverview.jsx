@@ -5,7 +5,7 @@ import IncidentGrid from "./IncidentGrid";
 import TerminalTrend from "./TerminalTrend";
 import { useDashboardRequest } from "../dashboardApi";
 
-export function MonthlyHistory({ first, filters, driverView = false, onSelectDriver }) {
+export function MonthlyHistory({ first, filters, driverView = false, onSelectDriver, onSort }) {
   const [batch, setBatch] = useState({ page: 1, previous: [], limit: 10 });
   const next = useDashboardRequest(batch.page > 1 ? "dashboardPage" : "", { ...filters, page: batch.page, pageSize: 10 });
   const current = batch.page === 1 ? first : next.data;
@@ -19,16 +19,16 @@ export function MonthlyHistory({ first, filters, driverView = false, onSelectDri
     else setBatch({ page: current.page + 1, previous: records, limit });
   }
   return <>
-    {visible.length ? <IncidentGrid records={visible} driverView={driverView} onSelectDriver={onSelectDriver} /> : <p className="notice">No incidents match this period and these filters.</p>}
-    {next.error ? <p className="history-footer" role="alert">Couldn’t load more incidents. <button className="text-link" onClick={next.retry}>Retry</button></p>
-      : !current ? <p className="history-footer" role="status">Loading more incidents…</p>
+    {visible.length ? <IncidentGrid records={visible} driverView={driverView} onSelectDriver={onSelectDriver} sort={filters.sort} onSort={onSort} /> : <p className="notice">No matching records for this period.</p>}
+    {next.error ? <p className="history-footer" role="alert">Couldn’t load more records. <button className="text-link" onClick={next.retry}>Retry</button></p>
+      : !current ? <p className="history-footer" role="status">Loading more records…</p>
       : (visible.length < records.length || current.page * current.pageSize < current.total) && <div className="history-footer">
         <span>{visible.length} of {current.total.toLocaleString()}</span>
         <button className="secondary-button" onClick={showMore}>Show 10 more</button>
       </div>}
   </>;
 }
-MonthlyHistory.propTypes = { first: PropTypes.object.isRequired, filters: PropTypes.object.isRequired, driverView: PropTypes.bool, onSelectDriver: PropTypes.func };
+MonthlyHistory.propTypes = { first: PropTypes.object.isRequired, filters: PropTypes.object.isRequired, driverView: PropTypes.bool, onSelectDriver: PropTypes.func, onSort: PropTypes.func };
 
 function TerminalRecords({ filters, onSelectDriver }) {
   const result = useDashboardRequest("dashboardPage", { ...filters, pageSize: 10 });

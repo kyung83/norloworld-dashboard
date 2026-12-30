@@ -29,6 +29,7 @@ function readFilters(q) {
   filters.start = q.get("start") || legacyDay(q.get("startMonth"));
   filters.end = q.get("end") || legacyDay(q.get("endMonth"));
   filters.period = q.get("period") === "stats" ? "stats" : "";
+  if (filters.period && q.get("kind") === "positive") filters.kind = "positive";
   return filters;
 }
 function options(names) {
@@ -53,6 +54,8 @@ function IncidentList({ search, scope, lookups }) {
   const setDraft = values => setEdit({ scope, values });
   const single = applied.driver.length === 1;
   const customRange = Boolean(applied.start || applied.end || applied.period);
+  const allHistory = single && !customRange && (!query.has("month") || query.get("history") === "all");
+  const sort = ["date-asc", "type-asc", "type-desc"].includes(query.get("sort")) ? query.get("sort") : "date-desc";
   const month = query.get("month") || (customRange ? "" : currentMonth());
   const rangeMonth = applied.start && applied.end && applied.start.slice(0, 7) === applied.end.slice(0, 7)
     ? applied.start.slice(0, 7) : "";
@@ -60,9 +63,10 @@ function IncidentList({ search, scope, lookups }) {
   // Earlier API deployments filter by explicit dates and ignore the month parameter.
   const monthDates = single && validMonth(month) && !applied.start && !applied.end
     ? incidentMonthDates(month, applied.period === "stats") : {};
-  const criteria = { ...applied, ...monthDates, month };
+  const criteria = { ...applied, ...(!allHistory && { ...monthDates, month }), sort };
   const result = useDashboardRequest(single ? "dashboardPage" : "", { ...criteria, pageSize: 10 });
   const data = result.data;
+  const positive = (data?.kind || applied.kind) === "positive";
   const registerSearch = single ? state?.registerSearch ?? ("?" + queryString({ month: query.get("breakdownEnd") || selectedMonth || currentMonth() })) : search;
   const overviewQuery = new URLSearchParams(registerSearch);
   const overviewFilters = readFilters(overviewQuery);
@@ -72,7 +76,8 @@ function IncidentList({ search, scope, lookups }) {
   const choices = useMemo(() => {
     const drivers = lookups.data?.drivers || [];
     return { driver: options(drivers.map(d => d[0])), terminal: options([...drivers.map(d => d[1]), ...(overview.data?.terminals || [])]),
-      status: options(drivers.map(d => d[2])), type: (lookups.data?.types || []).map(group =>
+      status: options(drivers.map(d => d[2])), type: (lookups.data?.types || []).filter(group =>
+        normalized(group.columnName) !== "gold star").map(group =>
         ({ columnName: group.columnName, items: options(group.items) })) };
   }, [lookups.data, overview.data?.terminals]);
   const driver = single && choices.driver.find(item => normalized(item.name) === normalized(applied.driver[0]));
@@ -81,21 +86,32 @@ function IncidentList({ search, scope, lookups }) {
   const end = range?.end || [query.get("breakdownEnd"), selectedMonth, applied.end.slice(0, 7)].find(validMonth) || currentMonth();
   const windowParams = range ? report : { breakdownEnd: end };
   const ordinaryFilters = applied.period === "stats" ? state?.ordinaryFilters || { ...applied, type: [] } : applied;
-  const driverPeriodLabel = dateRangeLabel(applied) || (validMonth(selectedMonth) ? monthLabel(selectedMonth) : "");
+  const driverPeriodLabel = allHistory ? "All dates" : dateRangeLabel(applied) || (validMonth(selectedMonth) ? monthLabel(selectedMonth) : "");
   const overviewPeriodLabel = dateRangeLabel(overviewFilters) || (validMonth(overviewMonth) ? monthLabel(overviewMonth) : "");
   const invalidDates = draft.start && draft.end && draft.start > draft.end;
   function show(filters, nextMonth = month, breakdown = windowParams) {
-    navigate({ pathname: "/", search: queryString({ ...filters, month: nextMonth, ...breakdown }) },
+    navigate({ pathname: "/", search: queryString({ ...filters, month: allHistory && filters.driver.length === 1 ? "" : nextMonth, ...breakdown, sort: single ? sort : "" }) },
       { state: single ? { registerSearch, ordinaryFilters: filters.period === "stats" ? ordinaryFilters : undefined } : null });
   }
   function changeReportingMonth(nextMonth) {
-    const clean = filters => ({ ...filters, start: "", end: "", period: "", month: nextMonth });
+    const clean = filters => ({ ...filters, start: "", end: "", period: "", kind: "", month: nextMonth });
     const overviewSearch = queryString({ ...clean(overviewFilters), opened: overviewQuery.get("opened") });
-    navigate({ pathname: "/", search: single ? queryString(clean(ordinaryFilters)) : overviewSearch },
+    const driverFilters = { ...clean(ordinaryFilters), month: allHistory ? "" : nextMonth, breakdownEnd: nextMonth, sort };
+    navigate({ pathname: "/", search: single ? queryString(driverFilters) : overviewSearch },
       { state: single ? { registerSearch: "?" + overviewSearch } : null });
   }
-  function cellLink(period, type) {
-    return "/?" + queryString({ driver: driver.name, month: period, period: "stats", type, ...windowParams });
+  function cellLink(period, type, kind) {
+    return "/?" + queryString({ driver: driver.name, month: period, period: "stats", kind, type, sort, ...windowParams });
+  }
+  function showAll() {
+    navigate({ pathname: "/", search: queryString({ driver: applied.driver, sort, ...windowParams }) },
+      { state: { registerSearch, focusIncidents: true } });
+  }
+  function changeSort(column) {
+    const next = new URLSearchParams(search);
+    const ascending = sort === column + "-desc" || (!sort.startsWith(column) && column === "type");
+    next.set("sort", column + (ascending ? "-asc" : "-desc"));
+    navigate({ pathname: "/", search: next.toString() }, { state: { ...state, registerSearch, focusSelection: false, focusIncidents: true } });
   }
   function updateOverview(next) {
     if (single) navigate({ pathname: "/", search }, { replace: true, state: { registerSearch: "?" + next.toString() } });
@@ -109,7 +125,7 @@ function IncidentList({ search, scope, lookups }) {
   }
   function selectDriver(name, nextMonth) {
     if (!name) return;
-    navigate({ pathname: "/", search: queryString({ driver: name, month: nextMonth || currentMonth() }) },
+    navigate({ pathname: "/", search: queryString({ driver: name, breakdownEnd: nextMonth || currentMonth() }) },
       { state: { registerSearch, focusSelection: true } });
   }
   useEffect(() => { window.scrollTo(0, 0); }, []);
@@ -167,18 +183,20 @@ function IncidentList({ search, scope, lookups }) {
       {single && <section aria-labelledby="driver-title" className="selected-driver">
       <div className="board-heading">
         <h1 id="driver-title" ref={driverHeading} tabIndex={-1}>{driver?.name || "Driver history"}</h1>
-        <button className="secondary-button" type="button" onClick={() => navigate({ pathname: "/", search: registerSearch },
-          { state: { focusDriver: true } })}>Clear driver</button>
+          <button className="secondary-button" type="button" onClick={() => navigate({ pathname: "/", search: registerSearch },
+            { state: { focusDriver: true } })}>Clear driver</button>
       </div>
       {driver && <DriverBreakdown key={[driver.name, range?.start, end].join("/")} driver={driver.name}
         startMonth={range?.start} end={end}
         cellLink={cellLink} linkState={{ registerSearch, ordinaryFilters, focusIncidents: true }} />}
-      <div className="driver-list-heading"><h2 ref={listHeading} tabIndex={-1}>Incidents
+      <div className="driver-list-heading"><h2 ref={listHeading} tabIndex={-1}>{positive ? "Positive coaching" : "Incidents"}
         {driverPeriodLabel && " · " + driverPeriodLabel}{applied.type.length === 1 && " · " + applied.type[0]}</h2>
-        {data && <span aria-live="polite">{data.total.toLocaleString()} {data.total === 1 ? "incident" : "incidents"}</span>}</div>
-      {result.error ? <p className="notice" role="alert">Couldn’t load incidents. <button className="text-link" onClick={result.retry}>Retry incidents</button></p>
-        : !data ? <p className="notice" role="status">Loading incidents…</p>
-        : <MonthlyHistory key={scope} first={data} filters={criteria} driverView />}
+        {data && <span aria-live="polite">{data.total.toLocaleString()} {positive ? "record" : "incident"}{data.total === 1 ? "" : "s"}</span>}
+        {(!allHistory || applied.type.length > 0 || applied.terminal.length > 0 || applied.status.length > 0) &&
+          <button type="button" className="secondary-button" onClick={showAll}>Show all incidents</button>}</div>
+      {result.error ? <p className="notice" role="alert">Couldn’t load records. <button className="text-link" onClick={result.retry}>Retry</button></p>
+        : !data ? <p className="notice" role="status">Loading records…</p>
+        : <MonthlyHistory key={scope} first={data} filters={criteria} driverView onSort={changeSort} />}
       </section>}
       <div className="board-heading"><div><h1 id="overview-title">Terminal overview</h1>
         <p>{[overviewPeriodLabel, overview.data && overview.data.total.toLocaleString() + (overview.data.total === 1 ? " incident" : " incidents")].filter(Boolean).join(" · ")}</p>

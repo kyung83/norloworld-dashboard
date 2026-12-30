@@ -26,6 +26,7 @@ export default function App() {
         <span className="brand-logo"><img src={import.meta.env.BASE_URL + "northern-logistics-logo.png"} alt="Northern Logistics" /></span>
         <span className="brand-title">Coaching Dashboard</span>
       </Link>
+      <a className="site-switch" href="../norloworld/"><span aria-hidden="true">📝</span> Coaching form</a>
     </header>
     <main id="main-content" tabIndex={-1}>
       <Routes>
